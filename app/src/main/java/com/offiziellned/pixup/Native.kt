@@ -18,6 +18,7 @@ object Native {
         modelPath: String,
         scale: Int,
         prepadding: Int,
+        maxTile: Int,
         input: Bitmap,
         output: Bitmap,
         listener: ProgressListener?

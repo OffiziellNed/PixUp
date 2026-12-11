@@ -57,7 +57,7 @@ Java_com_offiziellned_pixup_Native_gpuCount(JNIEnv*, jclass)
 extern "C" JNIEXPORT jint JNICALL
 Java_com_offiziellned_pixup_Native_upscale(JNIEnv* env, jclass,
                                            jstring jparam, jstring jmodel,
-                                           jint scale, jint prepadding,
+                                           jint scale, jint prepadding, jint maxTile,
                                            jobject inBitmap, jobject outBitmap,
                                            jobject listener)
 {
@@ -85,11 +85,13 @@ Java_com_offiziellned_pixup_Native_upscale(JNIEnv* env, jclass,
 
     int gpuid = ncnn::get_default_gpu_index();
     uint32_t heap_budget = ncnn::get_gpu_device(gpuid)->get_heap_budget();
-    // small tiles = short GPU jobs, so the screen keeps animating smoothly while we work
+    // tile size by GPU memory; heavy models get a cap so the screen keeps getting GPU time
     int tilesize;
-    if (heap_budget > 550) tilesize = 64;
-    else if (heap_budget > 190) tilesize = 48;
+    if (heap_budget > 1900) tilesize = 200;
+    else if (heap_budget > 550) tilesize = 100;
+    else if (heap_budget > 190) tilesize = 64;
     else tilesize = 32;
+    if (maxTile > 0 && tilesize > maxTile) tilesize = maxTile;
 
     // leave CPU cores free for the UI thread
     ncnn::set_omp_num_threads(2);

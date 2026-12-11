@@ -88,7 +88,7 @@ class MainActivity : Activity() {
 
     private var phase = Phase.EMPTY
     private var mode = "foto"
-    private var scaleId = "4"   // "2", "3", "4" or "ultra" (4× UltraSharp)
+    private var scale = 4
     private var holding = false
 
     private var source: Bitmap? = null        // decoded input used for processing
@@ -238,14 +238,14 @@ class MainActivity : Activity() {
 
         // Konteks
         column.addView(text("Konteks", 15f, 500), lp(-1, -2, dp(24)))
-        column.addView(pillRow(listOf("foto" to "Foto", "anime" to "Anime", "teks" to "Teks"), modePills) { id ->
+        column.addView(pillRow(listOf("foto" to "Foto", "fotohd" to "Foto HD", "anime" to "Anime", "teks" to "Teks"), modePills) { id ->
             if (phase != Phase.PROCESSING) { mode = id; settingsChanged() }
         }, lp(-1, dp(44), dp(10)))
 
         // Perbesar
         column.addView(text("Perbesar", 15f, 500), lp(-1, -2, dp(16)))
-        column.addView(pillRow(listOf("2" to "2×", "3" to "3×", "4" to "4×", "ultra" to "Ultra"), scalePills) { id ->
-            if (phase != Phase.PROCESSING) { scaleId = id; settingsChanged() }
+        column.addView(pillRow(listOf("2" to "2×", "3" to "3×", "4" to "4×"), scalePills) { id ->
+            if (phase != Phase.PROCESSING) { scale = id.toInt(); settingsChanged() }
         }, lp(-1, dp(44), dp(10)))
 
         mainButton = TextView(this).apply {
@@ -315,9 +315,8 @@ class MainActivity : Activity() {
             p.background = if (on) rounded(cream, 12, cream, 2) else rounded(Color.TRANSPARENT, 12, cream, 2)
             p.setTextColor(if (on) deep else light)
         }
-        val ultra = scaleId == "ultra"
-        modePills.forEach { style(it, it.tag == mode); it.alpha = if (ultra) 0.4f else 1f }
-        scalePills.forEach { style(it, it.tag == scaleId) }
+        modePills.forEach { style(it, it.tag == mode) }
+        scalePills.forEach { style(it, it.tag == scale.toString()) }
     }
 
     private fun buildViewer() {
@@ -660,14 +659,15 @@ class MainActivity : Activity() {
         refreshUi()
         showProgressPct(0)
 
-        val ultra = scaleId == "ultra"
-        val wantScale = if (ultra) 4 else scaleId.toInt()
-        val (modelName, modelScale) = when {
-            ultra -> "ultrasharp-4x" to 4
-            mode == "anime" -> "realesrgan-x4plus-anime" to 4
-            mode == "teks" -> "realesr-animevideov3-x$wantScale" to wantScale
-            else -> "realesrgan-x4plus" to 4
+        val wantScale = scale
+        // Foto = fast compact model, Foto HD = detailed (heavy) model
+        val (modelName, modelScale) = when (mode) {
+            "fotohd" -> "realesrgan-x4plus" to 4
+            "anime" -> "realesrgan-x4plus-anime" to 4
+            "teks" -> "realesr-animevideov3-x$wantScale" to wantScale
+            else -> "upscayl-lite-4x" to 4
         }
+        val heavy = mode == "fotohd"
 
         thread {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
@@ -688,7 +688,7 @@ class MainActivity : Activity() {
                 val raw = Bitmap.createBitmap(input.width * modelScale, input.height * modelScale, Bitmap.Config.ARGB_8888)
                 val needResize = modelScale != wantScale
                 val span = if (needResize) 92 else 100
-                val ret = Native.upscale(param, bin, modelScale, 10, input, raw) { done, total ->
+                val ret = Native.upscale(param, bin, modelScale, 10, if (heavy) 64 else 0, input, raw) { done, total ->
                     val pct = if (total > 0) done * span / total else 0
                     main.post { showProgressPct(pct) }
                 }
@@ -756,7 +756,7 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_WRITE)
             return
         }
-        val png = mode != "foto" && scaleId != "ultra"
+        val png = mode == "anime" || mode == "teks"
         val name = "PixUp_" + System.currentTimeMillis() + if (png) ".png" else ".jpg"
         val mime = if (png) "image/png" else "image/jpeg"
         mainButton.alpha = 0.5f
@@ -830,48 +830,36 @@ private class PickIcon(context: Context, private val color: Int) : View(context)
     }
 }
 
-/** Animated "being processed" effect drawn on top of the image: a rotating light around the
- *  border plus a scan band sweeping up and down. Shaders are built once per size; each frame
- *  only moves them, so drawing stays cheap while the GPU is busy upscaling. */
-private class ProcessingOverlay(context: Context, private val cream: Int, private val dark: Int) : View(context) {
+/** Calm "being processed" effect: the image is dimmed and a glowing frame breathes slowly.
+ *  The frame is drawn once; only its alpha animates, which is cheap even while the GPU works. */
+private class ProcessingOverlay(context: Context, private val cream: Int, private val dark: Int) : FrameLayout(context) {
     private val d = context.resources.displayMetrics.density
-    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f * d }
-    private val scan = Paint()
-    private val shade = Paint().apply { color = Color.argb(70, Color.red(dark), Color.green(dark), Color.blue(dark)) }
-    private val rect = android.graphics.RectF()
-    private val sweepMatrix = Matrix()
-    private val scanMatrix = Matrix()
-    private var sweep: android.graphics.SweepGradient? = null
-    private var band: android.graphics.LinearGradient? = null
-    private val bandH = 56f * d
-    private var t = 0f
-    private var anim: ValueAnimator? = null
+    private val glow = object : View(context) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f * d; color = cream }
+        private val r = android.graphics.RectF()
+        override fun onDraw(canvas: Canvas) {
+            val inset = p.strokeWidth / 2f
+            r.set(inset, inset, width - inset, height - inset)
+            canvas.drawRoundRect(r, 14f * d, 14f * d, p)
+        }
+    }
+    private var anim: android.animation.ObjectAnimator? = null
 
-    init { setLayerType(LAYER_TYPE_HARDWARE, null) }
-
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        super.onSizeChanged(w, h, ow, oh)
-        if (w <= 0 || h <= 0) return
-        sweep = android.graphics.SweepGradient(w / 2f, h / 2f,
-            intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, cream, Color.WHITE, Color.TRANSPARENT),
-            floatArrayOf(0f, 0.55f, 0.85f, 0.92f, 1f))
-        band = android.graphics.LinearGradient(0f, -bandH / 2f, 0f, bandH / 2f,
-            intArrayOf(Color.TRANSPARENT, Color.argb(110, Color.red(cream), Color.green(cream), Color.blue(cream)), Color.TRANSPARENT),
-            null, android.graphics.Shader.TileMode.CLAMP)
-        border.shader = sweep
-        scan.shader = band
-        val inset = border.strokeWidth / 2f
-        rect.set(inset, inset, w - inset, h - inset)
+    init {
+        setBackgroundColor(Color.argb(80, Color.red(dark), Color.green(dark), Color.blue(dark)))
+        glow.setLayerType(LAYER_TYPE_HARDWARE, null)
+        addView(glow, LayoutParams(-1, -1))
     }
 
     fun start() {
         visibility = VISIBLE
         if (anim?.isRunning == true) return
-        anim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 2400
+        glow.alpha = 0.15f
+        anim = android.animation.ObjectAnimator.ofFloat(glow, View.ALPHA, 0.15f, 1f).apply {
+            duration = 1100
             repeatCount = ValueAnimator.INFINITE
-            interpolator = android.view.animation.LinearInterpolator()
-            addUpdateListener { t = it.animatedValue as Float; invalidate() }
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = android.view.animation.AccelerateDecelerateInterpolator()
             start()
         }
     }
@@ -879,22 +867,5 @@ private class ProcessingOverlay(context: Context, private val cream: Int, privat
     fun stop() {
         anim?.cancel(); anim = null
         visibility = GONE
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat(); val h = height.toFloat()
-        val sw = sweep ?: return
-        val bd = band ?: return
-        canvas.drawRect(0f, 0f, w, h, shade)
-
-        val p = if (t < 0.5f) t * 2f else 2f - t * 2f
-        val y = -bandH + (h + bandH * 2f) * p
-        scanMatrix.setTranslate(0f, y)
-        bd.setLocalMatrix(scanMatrix)
-        canvas.drawRect(0f, y - bandH / 2f, w, y + bandH / 2f, scan)
-
-        sweepMatrix.setRotate(t * 720f, w / 2f, h / 2f)
-        sw.setLocalMatrix(sweepMatrix)
-        canvas.drawRoundRect(rect, 14f * d, 14f * d, border)
     }
 }
