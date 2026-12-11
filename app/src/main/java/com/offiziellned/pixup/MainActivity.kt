@@ -638,7 +638,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun setProgress(pct: Int) {
+    private fun showProgressPct(pct: Int) {
         val p = pct.coerceIn(0, 100)
         progressText.text = "$p%"
         val bar = progressFill.parent as View
@@ -652,7 +652,7 @@ class MainActivity : Activity() {
         phase = Phase.PROCESSING
         holding = false
         refreshUi()
-        setProgress(0)
+        showProgressPct(0)
 
         val wantScale = scale
         val (modelName, modelScale) = when (mode) {
@@ -681,7 +681,7 @@ class MainActivity : Activity() {
                 val span = if (needResize) 92 else 100
                 val ret = Native.upscale(param, bin, modelScale, 10, input, raw) { done, total ->
                     val pct = if (total > 0) done * span / total else 0
-                    main.post { setProgress(pct) }
+                    main.post { showProgressPct(pct) }
                 }
                 if (input !== src) input.recycle()
                 if (ret != 0) { raw.recycle(); throw IllegalStateException("native $ret") }
@@ -700,7 +700,7 @@ class MainActivity : Activity() {
                     output = result
                     afterPreview = preview
                     outW = result.width; outH = result.height
-                    setProgress(100)
+                    showProgressPct(100)
                     phase = Phase.DONE
                     refreshUi()
                 }
