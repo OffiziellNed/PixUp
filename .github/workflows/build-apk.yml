@@ -1,0 +1,87 @@
+name: Build PixUp APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      NCNN_VERSION: "20240820"
+      NDK_VERSION: "26.3.11579264"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install glslang (shader compiler)
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools
+
+      - name: Install NDK and CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "cmake;3.22.1" > /dev/null
+
+      - name: Download ncnn (Android, Vulkan)
+        run: |
+          curl -fsSL -o ncnn.zip "https://github.com/Tencent/ncnn/releases/download/${NCNN_VERSION}/ncnn-${NCNN_VERSION}-android-vulkan.zip"
+          unzip -q ncnn.zip -d ncnn_tmp
+          mv ncnn_tmp/ncnn-${NCNN_VERSION}-android-vulkan app/src/main/cpp/ncnn-android-vulkan
+          ls app/src/main/cpp/ncnn-android-vulkan
+
+      - name: Download Real-ESRGAN models
+        run: |
+          curl -fsSL -o models.zip "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip"
+          unzip -q models.zip -d models_tmp
+          mkdir -p app/src/main/assets/models
+          for m in realesrgan-x4plus realesrgan-x4plus-anime realesr-animevideov3-x2 realesr-animevideov3-x3 realesr-animevideov3-x4; do
+            cp "$(find models_tmp -name "$m.param" | head -1)" app/src/main/assets/models/
+            cp "$(find models_tmp -name "$m.bin" | head -1)" app/src/main/assets/models/
+          done
+          ls -la app/src/main/assets/models
+
+      - name: Download fonts (OFL)
+        run: |
+          mkdir -p app/src/main/assets/fonts
+          curl -fsSL -o app/src/main/assets/fonts/Poppins-Bold.ttf "https://github.com/google/fonts/raw/main/ofl/poppins/Poppins-Bold.ttf"
+          curl -fsSL -o app/src/main/assets/fonts/SpaceGrotesk.ttf "https://github.com/google/fonts/raw/main/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf"
+
+      - name: Signing key (optional)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > app/pixup.jks; echo "release key ready"; else echo "no release key, using debug signing"; fi
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: gradle --no-daemon assembleRelease
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/*.apk "dist/PixUp-v1.0.${GITHUB_RUN_NUMBER}.apk"
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PixUp-apk
+          path: dist/*.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: PixUp v1.0.${{ github.run_number }}
+          files: dist/*.apk

@@ -1,0 +1,9 @@
+.gradle/
+build/
+app/build/
+local.properties
+app/src/main/cpp/ncnn-android-vulkan/
+app/src/main/assets/models/
+app/src/main/assets/fonts/
+app/.cxx/
+*.jks
