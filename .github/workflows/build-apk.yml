@@ -45,6 +45,10 @@ jobs:
             cp "$(find models_tmp -name "$m.param" | head -1)" app/src/main/assets/models/
             cp "$(find models_tmp -name "$m.bin" | head -1)" app/src/main/assets/models/
           done
+          # 4x-UltraSharp (by Kim2091, CC BY-NC-SA 4.0), ncnn conversion from the Upscayl project
+          UP="https://github.com/upscayl/upscayl/raw/a00d55fee90e0f9435d5eaa86e76700df8199af8/resources/models"
+          curl -fsSL -o app/src/main/assets/models/ultrasharp-4x.param "$UP/ultrasharp-4x.param"
+          curl -fsSL -o app/src/main/assets/models/ultrasharp-4x.bin "$UP/ultrasharp-4x.bin"
           ls -la app/src/main/assets/models
 
       - name: Download fonts (OFL)
