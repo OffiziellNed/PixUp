@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "gpu.h"
+#include "cpu.h"
 #include "realesrgan.h"
 
 #define TAG "PixUp"
@@ -84,11 +85,14 @@ Java_com_offiziellned_pixup_Native_upscale(JNIEnv* env, jclass,
 
     int gpuid = ncnn::get_default_gpu_index();
     uint32_t heap_budget = ncnn::get_gpu_device(gpuid)->get_heap_budget();
+    // small tiles = short GPU jobs, so the screen keeps animating smoothly while we work
     int tilesize;
-    if (heap_budget > 1900) tilesize = 128;
-    else if (heap_budget > 550) tilesize = 100;
-    else if (heap_budget > 190) tilesize = 64;
+    if (heap_budget > 550) tilesize = 64;
+    else if (heap_budget > 190) tilesize = 48;
     else tilesize = 32;
+
+    // leave CPU cores free for the UI thread
+    ncnn::set_omp_num_threads(2);
 
     RealESRGAN* r = new RealESRGAN(gpuid, false);
     r->scale = scale;

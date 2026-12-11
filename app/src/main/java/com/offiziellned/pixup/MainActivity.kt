@@ -670,6 +670,7 @@ class MainActivity : Activity() {
         }
 
         thread {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             var err: String? = null
             try {
                 if (Native.gpuCount() <= 0) throw IllegalStateException("nogpu")
@@ -830,16 +831,38 @@ private class PickIcon(context: Context, private val color: Int) : View(context)
 }
 
 /** Animated "being processed" effect drawn on top of the image: a rotating light around the
- *  border plus a scan band sweeping up and down. */
+ *  border plus a scan band sweeping up and down. Shaders are built once per size; each frame
+ *  only moves them, so drawing stays cheap while the GPU is busy upscaling. */
 private class ProcessingOverlay(context: Context, private val cream: Int, private val dark: Int) : View(context) {
     private val d = context.resources.displayMetrics.density
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f * d }
-    private val scan = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val scan = Paint()
     private val shade = Paint().apply { color = Color.argb(70, Color.red(dark), Color.green(dark), Color.blue(dark)) }
     private val rect = android.graphics.RectF()
-    private val m = Matrix()
+    private val sweepMatrix = Matrix()
+    private val scanMatrix = Matrix()
+    private var sweep: android.graphics.SweepGradient? = null
+    private var band: android.graphics.LinearGradient? = null
+    private val bandH = 56f * d
     private var t = 0f
     private var anim: ValueAnimator? = null
+
+    init { setLayerType(LAYER_TYPE_HARDWARE, null) }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        super.onSizeChanged(w, h, ow, oh)
+        if (w <= 0 || h <= 0) return
+        sweep = android.graphics.SweepGradient(w / 2f, h / 2f,
+            intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, cream, Color.WHITE, Color.TRANSPARENT),
+            floatArrayOf(0f, 0.55f, 0.85f, 0.92f, 1f))
+        band = android.graphics.LinearGradient(0f, -bandH / 2f, 0f, bandH / 2f,
+            intArrayOf(Color.TRANSPARENT, Color.argb(110, Color.red(cream), Color.green(cream), Color.blue(cream)), Color.TRANSPARENT),
+            null, android.graphics.Shader.TileMode.CLAMP)
+        border.shader = sweep
+        scan.shader = band
+        val inset = border.strokeWidth / 2f
+        rect.set(inset, inset, w - inset, h - inset)
+    }
 
     fun start() {
         visibility = VISIBLE
@@ -860,27 +883,18 @@ private class ProcessingOverlay(context: Context, private val cream: Int, privat
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
+        val sw = sweep ?: return
+        val bd = band ?: return
         canvas.drawRect(0f, 0f, w, h, shade)
 
-        // scan band, ping-pong top <-> bottom
         val p = if (t < 0.5f) t * 2f else 2f - t * 2f
-        val band = 56f * d
-        val y = -band + (h + band * 2f) * p
-        scan.shader = android.graphics.LinearGradient(0f, y - band / 2f, 0f, y + band / 2f,
-            intArrayOf(Color.TRANSPARENT, Color.argb(110, Color.red(cream), Color.green(cream), Color.blue(cream)), Color.TRANSPARENT),
-            null, android.graphics.Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, y - band / 2f, w, y + band / 2f, scan)
+        val y = -bandH + (h + bandH * 2f) * p
+        scanMatrix.setTranslate(0f, y)
+        bd.setLocalMatrix(scanMatrix)
+        canvas.drawRect(0f, y - bandH / 2f, w, y + bandH / 2f, scan)
 
-        // rotating light around the edge
-        val sweep = android.graphics.SweepGradient(w / 2f, h / 2f,
-            intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, cream, Color.WHITE, Color.TRANSPARENT),
-            floatArrayOf(0f, 0.55f, 0.85f, 0.92f, 1f))
-        m.reset(); m.postRotate(t * 720f, w / 2f, h / 2f)
-        sweep.setLocalMatrix(m)
-        border.shader = sweep
-        val inset = border.strokeWidth / 2f
-        rect.set(inset, inset, w - inset, h - inset)
+        sweepMatrix.setRotate(t * 720f, w / 2f, h / 2f)
+        sw.setLocalMatrix(sweepMatrix)
         canvas.drawRoundRect(rect, 14f * d, 14f * d, border)
     }
 }
